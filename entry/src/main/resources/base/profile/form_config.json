@@ -1,0 +1,8 @@
+{
+  "forms": [
+    { "name": "PackingCard", "displayName": "行李清单", "description": "查看待准备物品与清单进度", "src": "./ets/widget/pages/SchoolmateCard.ets", "uiSyntax": "arkts", "isDefault": true, "isDynamic": true, "supportDimensions": ["2*2", "2*4"], "defaultDimension": "2*2", "updateEnabled": true, "updateDuration": 1 },
+    { "name": "TripCard", "displayName": "我的行程", "description": "查看已登记的车次与到达时间", "src": "./ets/widget/pages/SchoolmateCard.ets", "uiSyntax": "arkts", "isDefault": false, "isDynamic": true, "supportDimensions": ["2*2", "2*4"], "defaultDimension": "2*2", "updateEnabled": true, "updateDuration": 1 },
+    { "name": "DocumentCard", "displayName": "证件准备", "description": "查看材料信息核对状态", "src": "./ets/widget/pages/SchoolmateCard.ets", "uiSyntax": "arkts", "isDefault": false, "isDynamic": true, "supportDimensions": ["2*2", "2*4"], "defaultDimension": "2*2", "updateEnabled": true, "updateDuration": 1 },
+    { "name": "ProgressCard", "displayName": "报到进度", "description": "查看个人报到步骤完成情况", "src": "./ets/widget/pages/SchoolmateCard.ets", "uiSyntax": "arkts", "isDefault": false, "isDynamic": true, "supportDimensions": ["2*2", "2*4"], "defaultDimension": "2*2", "updateEnabled": true, "updateDuration": 1 }
+  ]
+}
