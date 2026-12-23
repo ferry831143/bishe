@@ -3,6 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { StudentInfo, ChatMsg, PackItem, LocalAccount, DEFAULT_STUDENT, DEFAULT_FLOW_DONE } from '../model/AppModels';
 import { PackingEngine } from './PackingEngine';
 import { ApiConfig } from './ApiConfig';
+import { DesktopCards } from './DesktopCards';
 
 const PREF_NAME: string = 'shuren_report_store';
 
@@ -23,6 +24,13 @@ export class Store {
   static readonly K_PACK_REMINDER: string = 'packingReminderJson';
   static readonly K_PACK_REMINDER_IDS: string = 'packingReminderIdsJson';
   private static pref: preferences.Preferences | null = null;
+  private static context: Context | null = null;
+
+  private static refreshCards(key: string): void {
+    if (Store.context === null) return;
+    if ([Store.K_LOGGED, Store.K_STUDENT, Store.K_PACK, Store.K_FLOW, Store.K_OCR].indexOf(key) < 0) return;
+    DesktopCards.refresh(Store.context).catch(() => {});
+  }
 
   // 在 EntryAbility.onCreate 中调用，先同步写入默认值，避免页面取不到
   static initDefaults(): void {
@@ -48,6 +56,7 @@ export class Store {
 
   // 异步加载本地已保存数据，覆盖内存默认值
   static async init(context: Context): Promise<void> {
+    Store.context = context;
     try {
       Store.pref = await preferences.getPreferences(context, PREF_NAME);
       const migrated: boolean = (await Store.pref.get('realDataMigrationV2', false)) as boolean;
@@ -98,6 +107,7 @@ export class Store {
       if (oldStudent.studentId && oldPassword.length > 0 && Store.accounts().length === 0) {
         Store.registerAccount(oldStudent, oldPassword);
       }
+      Store.seedTestAccounts();
     } catch (e) {
       // 忽略：使用默认值
     }
@@ -108,15 +118,56 @@ export class Store {
     AppStorage.setOrCreate<string>(key, value);
     if (Store.pref !== null) {
       Store.pref.put(key, value).catch(() => {});
-      Store.pref.flush().catch(() => {});
+      Store.pref.flush().then(() => { Store.refreshCards(key); }).catch(() => {});
     }
+    if (key === Store.K_FLOW || key === Store.K_OCR || key === Store.K_OCR_DATA) {
+      const id = Store.student().studentId;
+      const accounts = Store.accounts();
+      const index = accounts.findIndex((a: LocalAccount) => a.student.studentId === id);
+      if (index >= 0) {
+        if (key === Store.K_OCR) accounts[index].ocrState = value;
+        if (key === Store.K_OCR_DATA) accounts[index].ocrData = value;
+        if (key === Store.K_FLOW) {
+          try {
+            accounts[index].flowDone = JSON.parse(value) as string[];
+          } catch (e) {
+            accounts[index].flowDone = [];
+          }
+        }
+        Store.saveStr(Store.K_ACCOUNTS, JSON.stringify(accounts));
+      }
+    }
+  }
+
+  static activateAccount(st: StudentInfo): void {
+    const accounts = Store.accounts();
+    const account = accounts.find((a: LocalAccount) => a.student.studentId === st.studentId);
+    // 旧账号缺少分账号快照时，仅给当前档案保留已有进度。
+    let flow: string[] = [];
+    if (account !== undefined && account.flowDone !== undefined) {
+      flow = account.flowDone;
+    } else if (Store.student().studentId === st.studentId) {
+      try {
+        flow = JSON.parse(AppStorage.get<string>(Store.K_FLOW) ?? '[]') as string[];
+      } catch (e) {
+        flow = [];
+      }
+    }
+    const ocr = account?.ocrState ?? (Store.student().studentId === st.studentId ?
+      (AppStorage.get<string>(Store.K_OCR) ?? 'none') : 'none');
+    const ocrData = account?.ocrData ?? (Store.student().studentId === st.studentId ?
+      (AppStorage.get<string>(Store.K_OCR_DATA) ?? '{}') : '{}');
+    Store.saveStudent(st);
+    Store.saveFlow(flow);
+    Store.saveStr(Store.K_OCR, ocr);
+    Store.saveStr(Store.K_OCR_DATA, ocrData);
   }
 
   static saveBool(key: string, value: boolean): void {
     AppStorage.setOrCreate<boolean>(key, value);
     if (Store.pref !== null) {
       Store.pref.put(key, value).catch(() => {});
-      Store.pref.flush().catch(() => {});
+      Store.pref.flush().then(() => { Store.refreshCards(key); }).catch(() => {});
     }
   }
 
@@ -166,6 +217,23 @@ export class Store {
     list.push({ student: st, password: password } as LocalAccount);
     Store.saveStr(Store.K_ACCOUNTS, JSON.stringify(list));
     return true;
+  }
+
+  static seedTestAccounts(): number {
+    const list = Store.accounts();
+    let added = 0;
+    for (let i = 1; i <= 15; i++) {
+      const id = `99005${i.toString().padStart(2, '0')}`;
+      if (list.some((a: LocalAccount) => a.student.studentId === id)) continue;
+      const student: StudentInfo = {
+        studentId: id, name: `测试同学${i}`, major: '测试专业', hometown: '测试资料', region: 'south',
+        dorm: '', transport: '', trainNo: '', arriveTime: '', station: '', idNumber: '', address: ''
+      };
+      list.push({ student: student, password: 'Test2026!' });
+      added++;
+    }
+    if (added > 0) Store.saveStr(Store.K_ACCOUNTS, JSON.stringify(list));
+    return added;
   }
 
   static ensureCurrentAccount(): void {

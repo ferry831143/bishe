@@ -8,10 +8,10 @@ import { Store } from '../common/Store';
 @Component
 export struct FlowTreeView {
   @StorageLink('flowDoneJson') @Watch('onFlowChange') flowDoneJson: string = '[]';
-  @StorageLink('ocrState') ocrState: string = 'none';
+  @StorageLink('ocrState') @Watch('onFlowChange') ocrState: string = 'none';
   @State nodes: FlowNode[] = [];
   @State doneCnt: number = 0;
-  @State totalCnt: number = 7;
+  @State totalCnt: number = 8;
   private currentId: string = 'arrive';
 
   aboutToAppear(): void {
@@ -45,10 +45,7 @@ export struct FlowTreeView {
       { id: 'info', title: '录入信息', level: 0, done: this.isDone('info', done), note: '' },
       { id: 'ocr', title: 'OCR 证件预审', level: 0, done: this.isDone('ocr', done), note: '' },
       { id: 'bind', title: '行程绑定', level: 0, done: this.isDone('bind', done), note: '' },
-      { id: 'arrive', title: '到校打卡 - 迎新专线大巴接站', level: 0, done: this.isDone('arrive', done), note: 'current' },
-      { id: 'stationCheck', title: '车站核验', level: 1, done: this.isDone('stationCheck', done), note: '' },
-      { id: 'busTrack', title: '大巴轨迹追踪（Timer 模拟场景）', level: 1, done: this.isDone('arriveCheck', done) || this.isDone('arrive', done), note: '' },
-      { id: 'arriveCheck', title: '到校核验', level: 1, done: this.isDone('arriveCheck', done), note: '' },
+      { id: 'arrive', title: '到达学校', level: 0, done: this.isDone('arrive', done), note: '' },
       { id: 'campus', title: '校内报到 - 路线导航引导', level: 0, done: this.isDone('campus', done), note: '' },
       { id: 'materials', title: '领取材料', level: 0, done: this.isDone('materials', done), note: '' },
       { id: 'dorm', title: '宿舍入住', level: 0, done: this.isDone('dorm', done), note: '' }
@@ -63,7 +60,7 @@ export struct FlowTreeView {
       }
     }
     // 进度统计（7 个关键节点）
-    const mile: string[] = ['register', 'info', 'ocr', 'bind', 'arrive', 'campus', 'dorm'];
+    const mile: string[] = ['register', 'info', 'ocr', 'bind', 'arrive', 'campus', 'materials', 'dorm'];
     let cnt: number = 0;
     for (const m of mile) {
       if (this.isDone(m, done)) {
@@ -83,18 +80,6 @@ export struct FlowTreeView {
   }
 
   private onNodeClick(n: FlowNode): void {
-    if (n.id === 'ocr' && !n.done) {
-      router.pushUrl({ url: 'pages/OcrPrecheckPage' });
-      return;
-    }
-    if (n.id === 'arrive' || n.id === 'busTrack') {
-      router.pushUrl({ url: 'pages/PickupCenterPage' });
-      return;
-    }
-    if (n.id === 'campus') {
-      router.pushUrl({ url: 'pages/MapNavPage' });
-      return;
-    }
     if (n.done) {
       promptAction.showToast({ message: `「${n.title}」已完成` });
       return;
@@ -121,7 +106,7 @@ export struct FlowTreeView {
         SvgIcon({ name: 'back', iconSize: 22, color: C.TEXT, strokeWidth: 2 })
           .onClick(() => { router.back(); })
           .margin({ right: 12 })
-        Text('报道流程树').fontSize(18).fontWeight(FontWeight.Bold).fontColor(C.TEXT)
+        Text('报到流程').fontSize(18).fontWeight(FontWeight.Bold).fontColor(C.TEXT)
         Blank()
         Text(`当前节点：${this.currentId === 'arrive' ? '到校打卡' : this.currentId === 'campus' ? '校内报到' : this.currentId === 'dorm' ? '宿舍入住' : '进行中'}`)
           .fontSize(11).fontColor(C.TEXT_SUB)
@@ -220,6 +205,9 @@ export struct FlowTreeView {
           .backgroundColor(C.CARD)
           .borderRadius(16)
           .margin({ top: 14 })
+
+          Text('办完一项，点击对应步骤确认完成。到校和入住均由你自行确认。')
+            .fontSize(12).fontColor(C.TEXT_SUB).width('100%').margin({ top: 12 })
 
           Blank().height(90)
         }

@@ -1,10 +1,13 @@
 // 个人中心：信息管理 / 行程绑定 / 证件管理 / 消息 / 清单 / 设置 / 隐私 / 退出登录
-import { router, promptAction, AlertDialog } from '@kit.ArkUI';
+import { router, promptAction, AlertDialog, AddFormMenuItem } from '@kit.ArkUI';
+import { formBindingData } from '@kit.FormKit';
 import { StudentInfo } from '../model/AppModels';
 import { C } from '../common/Theme';
 import { SvgIcon } from '../common/Icons';
 import { Store } from '../common/Store';
 import { StudentAvatar } from '../common/Visuals';
+import { DesktopCards, DesktopCardData } from '../common/DesktopCards';
+import { CardContent } from '../widget/CardContent';
 
 @Component
 export struct ProfileRow {
@@ -41,6 +44,8 @@ export struct ProfileRow {
 
 @Component
 export struct ProfilePage {
+  @StorageLink('packJson') packJson: string = '[]';
+  @StorageLink('loggedIn') loggedIn: boolean = false;
   @StorageLink('studentJson') @Watch('onStChange') studentJson: string = '{}';
   @StorageLink('ocrState') ocrState: string = 'none';
   @StorageLink('flowDoneJson') @Watch('onStChange') flowDoneJson: string = '[]';
@@ -80,7 +85,7 @@ export struct ProfilePage {
       this.flowNode = '宿舍入住';
     } else if (has('campus')) {
       this.flowNode = '领取材料';
-    } else if (has('arriveCheck')) {
+    } else if (has('arrive')) {
       this.flowNode = '校内报到';
     } else if (has('bind')) {
       this.flowNode = '到校报到';
@@ -254,6 +259,7 @@ export struct ProfilePage {
               .fontSize(12).fontColor(C.TEXT_SUB).width('100%')
             TextInput({ text: this.deepSeekInput, placeholder: '请输入 sk- 开头的 API Key' })
               .type(InputType.Password)
+              .fontColor('#17212B').placeholderColor('#526071').caretColor('#17212B')
               .height(46)
               .backgroundColor('#F2F4F6')
               .borderRadius(12)
@@ -289,15 +295,17 @@ export struct ProfilePage {
         Column({ space: 10 }) {
           Text('我的原子化卡片管理').fontSize(14).fontWeight(FontWeight.Medium).fontColor(C.TEXT)
             .width('100%')
-          Text('按功能挑选一个原子卡片管理的桌面卡片')
+          Text('点击卡片，选择“添加到桌面”，在系统界面确认添加。')
             .fontSize(10.5).fontColor(C.TEXT_SUB).width('100%')
           Row({ space: 8 }) {
-            this.miniCard('清单', '#4E9E5F')
-            this.miniCard('行程', '#1E3A5F')
-            this.miniCard('证件', '#5B8FD9')
-            this.miniCard('校园卡', '#F08C3C')
+            this.miniCard('PackingCard')
+            this.miniCard('TripCard')
           }
           .width('100%')
+          Row({ space: 8 }) {
+            this.miniCard('DocumentCard')
+            this.miniCard('ProgressCard')
+          }.width('100%')
         }
         .alignItems(HorizontalAlign.Start)
         .width('100%')
@@ -327,15 +335,33 @@ export struct ProfilePage {
   }
 
   @Builder
-  miniCard(label: string, color: string) {
-    Column({ space: 4 }) {
-      SvgIcon({ name: label === '清单' ? 'suitcase' : label === '行程' ? 'bus' : label === '证件' ? 'idcard' : 'creditcard', iconSize: 16, color: '#FFFFFF', strokeWidth: 1.9 })
-      Text(label).fontSize(9).fontColor('#FFFFFF')
+  miniCard(name: string) {
+    CardContent({ title: this.cardData(name).title, headline: this.cardData(name).headline,
+      detail: this.cardData(name).detail, footer: '点击添加到桌面', accent: this.cardData(name).accent })
+      .id(`desktop_preview_${name}`).layoutWeight(1).height(180)
+      .bindMenu(this.cardMenu(name))
+  }
+
+  private cardData(name: string): DesktopCardData {
+    return DesktopCards.data(name, this.loggedIn, this.studentJson, this.packJson, this.flowDoneJson, this.ocrState);
+  }
+
+  @Builder
+  cardMenu(name: string) {
+    Menu() {
+      AddFormMenuItem({ bundleName: 'com.example.schoolmate', abilityName: 'EntryFormAbility',
+        parameters: { 'ohos.extra.param.key.form_dimension': 2, 'ohos.extra.param.key.form_name': name,
+          'ohos.extra.param.key.module_name': 'entry' } }, `desktop_preview_${name}`, {
+        formBindingData: formBindingData.createFormBindingData(this.cardData(name)),
+        style: { options: { content: '添加到桌面' } },
+        callback: (error, formId) => {
+          if (!error || error.code === 0) {
+            this.getUIContext().getPromptAction().showToast({ message: '桌面卡片已添加' });
+          } else {
+            this.getUIContext().getPromptAction().showToast({ message: '未完成添加，可重试或长按应用图标选择服务卡片' });
+          }
+        }
+      })
     }
-    .layoutWeight(1)
-    .height(52)
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor(color)
-    .borderRadius(10)
   }
 }

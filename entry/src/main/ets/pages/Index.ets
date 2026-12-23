@@ -2,6 +2,7 @@
 import { router } from '@kit.ArkUI';
 import { SCHOOL_NAME } from '../model/AppModels';
 import { C, APP_LABEL } from '../common/Theme';
+import { CardNavigation } from '../common/CardNavigation';
 
 @Entry
 @Component
@@ -10,7 +11,7 @@ struct Index {
     setTimeout(() => {
       const logged: boolean = AppStorage.get<boolean>('loggedIn') ?? false;
       if (logged) {
-        router.replaceUrl({ url: 'pages/MainPage' });
+        router.replaceUrl({ url: 'pages/MainPage' }).then(() => { CardNavigation.openPending(); });
       } else {
         router.replaceUrl({ url: 'pages/LoginPage' });
       }

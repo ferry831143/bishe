@@ -17,6 +17,9 @@ export interface StudentInfo {
 export interface LocalAccount {
   student: StudentInfo;
   password: string;
+  flowDone?: string[];
+  ocrState?: string;
+  ocrData?: string;
 }
 
 export interface ChatMsg {

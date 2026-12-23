@@ -51,7 +51,7 @@ export struct HomePage {
     const profileReady: boolean = this.st !== null && (this.st.studentId ?? '').length > 0 && (this.st.name ?? '').length > 0;
     const s1: boolean = (has('register') && has('info')) || profileReady;
     const s2: boolean = has('ocr') || this.ocrState === 'passed';
-    const s3: boolean = has('arrive') || has('arriveCheck') || has('campus');
+    const s3: boolean = has('arrive') && has('campus');
     const s4: boolean = has('dorm');
     this.steps = [
       { done: s1, current: !s1 },
@@ -64,8 +64,13 @@ export struct HomePage {
     if (s2) cnt++;
     if (s3) cnt++;
     if (s4) cnt++;
-    this.progress = cnt * 25;
-    this.completedFlowCount = cnt;
+    const milestones: string[] = ['register', 'info', 'ocr', 'bind', 'arrive', 'campus', 'materials', 'dorm'];
+    let completed: number = 0;
+    for (const id of milestones) {
+      if (has(id) || (id === 'ocr' && this.ocrState === 'passed')) completed++;
+    }
+    this.progress = Math.round(completed * 100 / milestones.length);
+    this.completedFlowCount = completed;
     this.currentTitle = !s1 ? '行前准备' : !s2 ? '证件预审' : !s3 ? '到校报到' : !s4 ? '宿舍入住' : '报到完成';
   }
 

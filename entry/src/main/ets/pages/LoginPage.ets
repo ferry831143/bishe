@@ -1,5 +1,6 @@
 // 登录 / 注册页
 import { router, promptAction } from '@kit.ArkUI';
+import { CardNavigation } from '../common/CardNavigation';
 import { StudentInfo, SCHOOL_NAME } from '../model/AppModels';
 import { C, APP_LABEL } from '../common/Theme';
 import { Store } from '../common/Store';
@@ -91,7 +92,7 @@ struct LoginPage {
   private finishLogin(): void {
     Store.saveBool(Store.K_LOGGED, true);
     promptAction.showToast({ message: '登录成功，欢迎来到树人智行' });
-    router.replaceUrl({ url: 'pages/MainPage' });
+    router.replaceUrl({ url: 'pages/MainPage' }).then(() => { CardNavigation.openPending(); });
   }
 
   private doLogin(): void {
@@ -109,7 +110,7 @@ struct LoginPage {
       promptAction.showToast({ message: '学号或密码不正确' });
       return;
     }
-    Store.saveStudent(saved);
+    Store.activateAccount(saved);
     Store.saveStr(Store.K_PASSWORD, this.loginPwd);
     this.finishLogin();
   }
@@ -227,22 +228,36 @@ struct LoginPage {
     // 注册成功 → 出行建议弹窗 → 登录
     .bindSheet($$this.showAdvice, this.adviceSheet(), {
       height: 380,
-      showClose: true,
-      title: { title: '出行建议' }
+      backgroundColor: '#FFFFFF',
+      showClose: false,
+      title: this.adviceTitle()
     })
+  }
+
+  @Builder
+  adviceTitle() {
+    Row() {
+      Text('出行建议').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#17212B')
+      Blank()
+      Button('关闭').fontSize(13).fontColor('#17212B').backgroundColor('#EDF1F4')
+        .height(36).onClick(() => { this.showAdvice = false; })
+    }.width('100%').padding({ left: 20, right: 20, top: 12 })
   }
 
   @Builder
   adviceSheet() {
     Column() {
-      Text(this.adviceText)
-        .fontSize(14.5)
-        .fontColor(C.TEXT)
-        .lineHeight(24)
-        .width('100%')
+      Scroll() {
+        Text(this.adviceText)
+          .fontSize(15)
+          .fontColor('#17212B')
+          .lineHeight(24)
+          .width('100%')
+      }.width('100%').layoutWeight(1)
       Button('知道了，进入报到')
         .width('100%').height(44)
         .backgroundColor(C.PRIMARY)
+        .fontColor('#FFFFFF')
         .margin({ top: 24 })
         .onClick(() => {
           this.showAdvice = false;
@@ -250,6 +265,7 @@ struct LoginPage {
         })
     }
     .width('100%')
+    .height('100%')
     .padding(20)
   }
 
@@ -261,6 +277,8 @@ struct LoginPage {
         .type(isPwd ? InputType.Password : InputType.Normal)
         .height(44)
         .fontSize(15)
+        .fontColor('#17212B')
+        .placeholderColor('#526071')
         .backgroundColor('#F5F7F8')
         .borderRadius(12)
         .onChange((v: string) => { onChange(v); })

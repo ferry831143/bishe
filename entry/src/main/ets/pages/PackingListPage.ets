@@ -309,9 +309,9 @@ export struct PackingListView {
           if (this.showAdd) {
             Column({ space: 10 }) {
               Text('添加自定义物品').fontSize(16).fontWeight(FontWeight.Bold).fontColor(C.TEXT).width('100%')
-              TextInput({ text: this.newItem, placeholder: '例如：充电器、耳机、校服' }).height(44)
+              TextInput({ text: this.newItem, placeholder: '例如：充电器、耳机、校服' }).height(44).fontColor('#17212B').placeholderColor('#526071')
                 .backgroundColor('#F2F4F6').borderRadius(10).onChange((v: string) => { this.newItem = v; })
-              TextInput({ text: this.newReason, placeholder: '备注（可选）' }).height(42)
+              TextInput({ text: this.newReason, placeholder: '备注（可选）' }).height(42).fontColor('#17212B').placeholderColor('#526071')
                 .backgroundColor('#F2F4F6').borderRadius(10).onChange((v: string) => { this.newReason = v; })
               Row({ space: 8 }) {
                 ForEach(['生活用品', '学习装备', '报到必备证件'], (cat: string) => {
@@ -361,7 +361,7 @@ export struct PackingListView {
             }.width('100%')
             Row({ space: 8 }) {
               TextInput({ text: this.customInterval, placeholder: '自定义分钟（1–1440）' })
-                .layoutWeight(1).height(40).fontColor(C.TEXT).placeholderColor(C.TEXT_HINT)
+                .layoutWeight(1).height(40).fontColor('#17212B').placeholderColor('#526071')
                 .type(InputType.Number).backgroundColor('#F3F5F7').borderRadius(10)
                 .onChange((v: string) => { this.customInterval = v; })
               Button(this.scheduling ? '设置中…' : '开启提醒').height(40).fontSize(12)

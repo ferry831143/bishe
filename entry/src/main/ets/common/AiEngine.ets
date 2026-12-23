@@ -17,10 +17,37 @@ interface DeepSeekRequestBody {
   stream?: boolean;
 }
 interface DeepSeekDelta { content?: string }
-interface DeepSeekStreamChoice { delta: DeepSeekDelta }
+interface DeepSeekStreamChoice { delta?: DeepSeekDelta; finish_reason?: string }
 interface DeepSeekStreamResponse { choices: DeepSeekStreamChoice[]; error?: DeepSeekError }
+interface CampusWeatherNow { time: string; temperature_2m: number; apparent_temperature: number; precipitation: number }
+interface CampusWeatherDays { time: string[]; temperature_2m_min: number[]; temperature_2m_max: number[]; precipitation_probability_max: number[] }
+interface CampusWeatherResponse { current?: CampusWeatherNow; daily?: CampusWeatherDays }
 
 export class AiEngine {
+  static async campusWeather(): Promise<string> {
+    const request = http.createHttp();
+    try {
+      const response = await request.request('https://api.open-meteo.com/v1/forecast?latitude=30.318750&longitude=120.157632&current=temperature_2m,apparent_temperature,precipitation&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=2', {
+        method: http.RequestMethod.GET, connectTimeout: 8000, readTimeout: 12000
+      });
+      if (response.responseCode !== 200) throw new Error('天气服务暂不可用');
+      const raw = typeof response.result === 'string' ? response.result : JSON.stringify(response.result);
+      const weather = JSON.parse(raw) as CampusWeatherResponse;
+      const now = weather.current;
+      if (!now || !Number.isFinite(now.temperature_2m)) throw new Error('天气数据缺失');
+      let result = `杭州拱宸桥校区天气（北京时间 ${now.time.replace('T', ' ')}）\n当前 ${now.temperature_2m}℃，体感 ${now.apparent_temperature}℃，当前时段降水 ${now.precipitation} 毫米。`;
+      const days = weather.daily;
+      if (days) {
+        for (let i = 0; i < days.time.length; i++) {
+          result += `\n${days.time[i]}：${days.temperature_2m_min[i]}–${days.temperature_2m_max[i]}℃，最高降水概率 ${days.precipitation_probability_max[i]}%。`;
+        }
+      }
+      return result + '\n数据来源：Open-Meteo（天气模型）';
+    } finally {
+      request.destroy();
+    }
+  }
+
   static cleanText(text: string): string {
     return text.replace(/\*\*/g, '').replace(/`{1,3}/g, '').replace(/^#{1,6}\s*/gm, '')
       .replace(/^\s*[-*]\s+/gm, '• ').replace(/\n{3,}/g, '\n\n').trimStart();
@@ -33,6 +60,12 @@ export class AiEngine {
     let pending = '';
     let rawAnswer = '';
     let apiError = '';
+    let finished = false;
+    let timer = -1;
+    const ended = new Promise<boolean>((resolve) => {
+      request.on('dataEnd', () => { resolve(true); });
+      timer = setTimeout(() => { resolve(false); }, 90000);
+    });
     request.on('dataReceive', (data: ArrayBuffer) => {
       pending += decoder.decodeWithStream(new Uint8Array(data), { stream: true });
       const lines = pending.split('\n');
@@ -41,12 +74,16 @@ export class AiEngine {
         const value = line.trim();
         if (!value.startsWith('data:')) continue;
         const json = value.substring(5).trim();
-        if (json.length === 0 || json === '[DONE]') continue;
+        if (json === '[DONE]') { finished = true; continue; }
+        if (json.length === 0) continue;
         try {
           const event = JSON.parse(json) as DeepSeekStreamResponse;
           if (event.error !== undefined) apiError = event.error.message;
-          if (event.choices.length > 0 && event.choices[0].delta.content !== undefined) {
-            rawAnswer += event.choices[0].delta.content;
+          const choice = event.choices?.[0];
+          if (choice?.finish_reason === 'stop') finished = true;
+          const content = choice?.delta?.content;
+          if (content) {
+            rawAnswer += content;
             onText(AiEngine.cleanText(rawAnswer));
           }
         } catch (e) {
@@ -71,11 +108,16 @@ export class AiEngine {
         connectTimeout: 15000,
         readTimeout: 45000
       });
+      if (code === 402) throw new Error('DeepSeek 账户余额不足（HTTP 402），请充值后再试');
       if (code < 200 || code >= 300) throw new Error(apiError.length > 0 ? apiError : `HTTP ${code}`);
+      if (!(await ended) || (!finished && pending.trim() !== 'data: [DONE]')) {
+        throw new Error('回复传输中断，未收到完整回答，请重试');
+      }
       const cleaned = AiEngine.cleanText(rawAnswer);
       if (cleaned.length === 0) throw new Error(apiError.length > 0 ? apiError : 'DeepSeek 未返回内容');
       return cleaned;
     } finally {
+      clearTimeout(timer);
       request.destroy();
     }
   }

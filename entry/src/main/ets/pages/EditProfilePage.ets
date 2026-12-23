@@ -88,7 +88,7 @@ struct EditProfilePage {
           Column({ space: 6 }) {
             Text('专业').fontSize(13).fontColor(C.TEXT_SUB)
             Select(this.toOpts(this.majors))
-              .value(this.majorV).font({ size: 14 }).height(42).width('100%')
+              .value(this.majorV).font({ size: 14 }).fontColor('#17212B').backgroundColor('#FFFFFF').height(42).width('100%')
               .onSelect((i: number) => { this.majorV = this.majors[i]; })
           }
           .alignItems(HorizontalAlign.Start)
@@ -97,7 +97,7 @@ struct EditProfilePage {
           Column({ space: 6 }) {
             Text('宿舍楼').fontSize(13).fontColor(C.TEXT_SUB)
             Select(this.toOpts(this.dorms))
-              .value(this.dormV).font({ size: 14 }).height(42).width('100%')
+              .value(this.dormV).font({ size: 14 }).fontColor('#17212B').backgroundColor('#FFFFFF').height(42).width('100%')
               .onSelect((i: number) => { this.dormV = this.dorms[i]; })
           }
           .alignItems(HorizontalAlign.Start)
@@ -129,11 +129,11 @@ struct EditProfilePage {
   field(label: string, val: string, onChange: (v: string) => void, isPwd: boolean) {
     Column({ space: 6 }) {
       Text(label).fontSize(13).fontColor(C.TEXT_SUB)
-      TextInput({ text: val })
+      TextInput({ text: val, placeholder: '请输入' + label })
         .type(isPwd ? InputType.Password : InputType.Normal)
         .height(42)
-        .fontSize(14.5)
-        .backgroundColor(C.CARD)
+        .fontSize(14.5).fontColor('#17212B').placeholderColor('#526071')
+        .backgroundColor('#FFFFFF')
         .borderRadius(10)
         .onChange((v: string) => { onChange(v); })
     }

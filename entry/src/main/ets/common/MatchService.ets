@@ -5,7 +5,6 @@ interface LocalMatchRecord {
   id: string;
   fromId: string;
   toId: string;
-  category: string;
   status: string;
   createdAt: string;
 }
@@ -13,10 +12,11 @@ interface LocalMatchRecord {
 export interface MatchInboxItem {
   id: string;
   direction: string;
-  category: string;
   status: string;
   nickname: string;
   createdAt: string;
+  major: string;
+  hometown: string;
 }
 
 export interface DirectMessage {
@@ -45,51 +45,49 @@ export class MatchService {
     return Store.student();
   }
 
-  private static sameCategory(a: StudentInfo, b: StudentInfo, category: string): boolean {
-    if (category === '同乡') return a.hometown.length > 0 && a.hometown === b.hometown;
-    if (category === '同专业') return a.major.length > 0 && a.major === b.major;
-    return a.dorm.length > 0 && a.dorm === b.dorm;
-  }
-
   private static nickname(st: StudentInfo): string {
     if (!st.name) return '匿名同学';
+    if (/^99005\d{2}$/.test(st.studentId) && st.name.startsWith('测试同学')) return st.name;
     return `${st.name.substring(0, 1)}同学`;
   }
 
-  static accountCount(): number {
-    Store.ensureCurrentAccount();
-    return Store.accounts().length;
-  }
-
-  static async createRequest(category: string): Promise<string> {
+  static async createRequest(): Promise<string> {
     const me = MatchService.current();
     if (!me.studentId) throw new Error('请先登录');
     Store.ensureCurrentAccount();
     const accounts = Store.accounts();
+    const records = MatchService.records().filter((r: LocalMatchRecord) => !(r.fromId === me.studentId && r.status === 'discovered'));
     const candidates: LocalAccount[] = [];
     for (const account of accounts) {
-      if (account.student.studentId !== me.studentId && MatchService.sameCategory(me, account.student, category)) {
-        candidates.push(account);
+      if (account.student.studentId && account.student.studentId !== me.studentId) {
+        const related = records.some((r: LocalMatchRecord) =>
+          r.status !== 'rejected' && ((r.fromId === me.studentId && r.toId === account.student.studentId) ||
+          (r.toId === me.studentId && r.fromId === account.student.studentId)));
+        if (!related) candidates.push(account);
       }
     }
     if (candidates.length === 0) {
-      throw new Error('暂未匹配到合适人员，请稍后再试或更换匹配条件');
+      throw new Error('暂无可抽取的其他注册用户');
     }
     const target = candidates[Math.floor(Math.random() * candidates.length)].student;
-    const records = MatchService.records();
-    const exists = records.findIndex((r: LocalMatchRecord) =>
-      r.status === 'pending' && r.fromId === me.studentId && r.toId === target.studentId) >= 0;
-    if (exists) return `已向${MatchService.nickname(target)}发出申请，正在等待对方处理`;
     records.push({
       id: `${Date.now()}_${me.studentId}_${target.studentId}`,
       fromId: me.studentId,
       toId: target.studentId,
-      category: category,
-      status: 'pending',
+      status: 'discovered',
       createdAt: new Date().toLocaleString()
     } as LocalMatchRecord);
     MatchService.saveRecords(records);
-    return `已随机匹配${MatchService.nickname(target)}，等待对方同意`;
+    return `已找到${MatchService.nickname(target)}，查看资料后可添加好友`;
+  }
+
+  static requestFriend(id: string): void {
+    const me = MatchService.current();
+    const records = MatchService.records();
+    const index = records.findIndex((r: LocalMatchRecord) => r.id === id && r.fromId === me.studentId && r.status === 'discovered');
+    if (index < 0) throw new Error('该申请已处理，请刷新');
+    records[index].status = 'pending';
+    MatchService.saveRecords(records);
   }
 
   static async inbox(): Promise<MatchInboxItem[]> {
@@ -98,15 +96,17 @@ export class MatchService {
     const result: MatchInboxItem[] = [];
     for (const record of MatchService.records()) {
       if (record.fromId !== me.studentId && record.toId !== me.studentId) continue;
+      if (record.status === 'discovered' && record.toId === me.studentId) continue;
       const otherId = record.fromId === me.studentId ? record.toId : record.fromId;
       const account = accounts.find((a: LocalAccount) => a.student.studentId === otherId);
       result.push({
         id: record.id,
         direction: record.toId === me.studentId ? 'incoming' : 'outgoing',
-        category: record.category,
         status: record.status,
         nickname: account === undefined ? '已注销用户' : MatchService.nickname(account.student),
-        createdAt: record.createdAt
+        createdAt: record.createdAt,
+        major: account === undefined ? '' : account.student.major,
+        hometown: account === undefined ? '' : account.student.hometown
       } as MatchInboxItem);
     }
     return result.reverse();
@@ -115,14 +115,17 @@ export class MatchService {
   static async decide(id: string, accept: boolean): Promise<string> {
     const me = MatchService.current();
     const records = MatchService.records();
-    const index = records.findIndex((r: LocalMatchRecord) => r.id === id && r.toId === me.studentId);
+    const index = records.findIndex((r: LocalMatchRecord) => r.id === id && r.toId === me.studentId && r.status === 'pending');
     if (index < 0) throw new Error('申请不存在或无权处理');
     records[index].status = accept ? 'accepted' : 'rejected';
     MatchService.saveRecords(records);
-    return accept ? '匹配成功，现在可以聊天' : '已拒绝此次匹配';
+    return accept ? '已成为好友，现在可以聊天' : '已拒绝好友申请';
   }
 
   static messages(matchId: string): DirectMessage[] {
+    const me = MatchService.current();
+    if (!MatchService.records().some((r: LocalMatchRecord) => r.id === matchId && r.status === 'accepted' &&
+      (r.fromId === me.studentId || r.toId === me.studentId))) return [];
     try {
       const all = JSON.parse(AppStorage.get<string>(Store.K_DIRECT_MESSAGES) ?? '[]') as DirectMessage[];
       return all.filter((m: DirectMessage) => m.matchId === matchId);

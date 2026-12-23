@@ -81,8 +81,12 @@ export struct AiButlerView {
     Store.saveChat(next);
     this.input = '';
     let reply: string = '';
+    const weather = /天气|气温|下雨|降雨|温度|预报/.test(q);
     try {
-      if (this.deepSeekApiKey.trim().length === 0) {
+      if (weather) {
+        this.msgs = next.concat([{ role: 'ai', text: '正在查询杭州拱宸桥校区天气…' } as ChatMsg]);
+        reply = await AiEngine.campusWeather();
+      } else if (this.deepSeekApiKey.trim().length === 0) {
         reply = '尚未连接 DeepSeek。请在「个人中心 → DeepSeek API 配置」中填写 API Key。';
       } else {
         this.msgs = next.concat([{ role: 'ai', text: '正在思考…' } as ChatMsg]);
@@ -92,7 +96,7 @@ export struct AiButlerView {
         });
       }
     } catch (e) {
-      reply = `DeepSeek 连接失败：${(e as Error).message}。请检查 API Key 与网络。`;
+      reply = weather ? '暂时查不到杭州拱宸桥校区的天气，请检查网络后重试。' : `DeepSeek：${(e as Error).message}`;
     }
     Store.saveChat(next.concat([{ role: 'ai', text: AiEngine.cleanText(reply) } as ChatMsg]));
     this.pending = false;
@@ -124,6 +128,7 @@ export struct AiButlerView {
       }
     }
     .width('100%')
+    .flexShrink(0)
     .alignItems(VerticalAlign.Top)
     .justifyContent(m.role === 'ai' ? FlexAlign.Start : FlexAlign.End)
   }
@@ -188,7 +193,7 @@ export struct AiButlerView {
           Column() {
             ForEach(this.msgs, (m: ChatMsg, idx: number) => {
               this.bubble(m, idx)
-            }, (m: ChatMsg, idx: number) => m.role + m.text.slice(0, 12) + idx.toString())
+            }, (m: ChatMsg, idx: number) => idx.toString() + ':' + m.role + ':' + m.text)
           }
           .width('100%')
           .margin({ top: 10, bottom: 8 })
@@ -219,6 +224,7 @@ export struct AiButlerView {
         TextInput({ placeholder: '请输入信息…', text: this.input })
           .height(40)
           .fontSize(13.5)
+          .fontColor('#17212B').placeholderColor('#526071')
           .backgroundColor(C.CARD)
           .borderRadius(20)
           .layoutWeight(1)

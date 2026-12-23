@@ -8,6 +8,14 @@ import { Store } from '../common/Store';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { textRecognition } from '@kit.CoreVisionKit';
+import { IdentityFields, NoticeFields, OcrValidation } from '../common/OcrValidation';
+
+interface OcrEvidence {
+  version: number;
+  studentId: string;
+  notice: NoticeFields;
+  identity: IdentityFields;
+}
 
 @Component
 export struct OcrPrecheckView {
@@ -25,32 +33,65 @@ export struct OcrPrecheckView {
   @State ocrName: string = '';
   @State ocrIdNumber: string = '';
   @State ocrAddress: string = '';
+  @State noticeName: string = '';
+  @State checkMessage: string = '请分别上传录取通知书和身份证人像面';
+  private notice: NoticeFields = { name: '', school: '', documentValid: false };
+  private identity: IdentityFields = { name: '', idNumber: '', address: '', documentValid: false };
   private timerId: number = -1;
 
   aboutToAppear(): void {
     try {
       this.st = JSON.parse(this.studentJson) as StudentInfo;
-      this.ocrName = this.st.name ?? '';
-      this.ocrIdNumber = this.st.idNumber ?? '';
-      this.ocrAddress = this.st.address ?? '';
+      this.ocrName = '';
+      this.ocrIdNumber = '';
+      this.ocrAddress = '';
     } catch (e) {
       this.st = null;
     }
-    if (this.ocrState === 'passed') {
-      this.captured = true;
-      this.noticeCaptured = true;
-      this.idCaptured = true;
+    // 只有同账号且通过新版双证比对的证据才可恢复；旧版 passed 不能当作核验凭据。
+    try {
+      const evidence = JSON.parse(AppStorage.get<string>(Store.K_OCR_DATA) ?? '{}') as OcrEvidence;
+      if (this.st !== null && evidence.version === 2 && evidence.studentId === this.st.studentId &&
+        evidence.notice !== undefined && evidence.identity !== undefined &&
+        OcrValidation.check(evidence.notice, evidence.identity, this.st.name) === '') {
+        this.notice = evidence.notice;
+        this.identity = evidence.identity;
+        this.noticeName = evidence.notice.name;
+        this.ocrName = evidence.identity.name;
+        this.ocrIdNumber = evidence.identity.idNumber;
+        this.ocrAddress = evidence.identity.address;
+        this.noticeCaptured = true;
+        this.idCaptured = true;
+        this.captured = true;
+        this.checkMessage = '两张材料与账号姓名一致，请核对后提交';
+        return;
+      }
+    } catch (e) {
+      this.captured = false;
+    }
+    if (this.ocrState === 'passed') this.invalidateResult();
+  }
+
+  private invalidateResult(): void {
+    Store.saveStr(Store.K_OCR, 'none');
+    Store.saveStr(Store.K_OCR_DATA, '{}');
+    try {
+      const done = JSON.parse(AppStorage.get<string>(Store.K_FLOW) ?? '[]') as string[];
+      Store.saveFlow(done.filter((id: string) => id !== 'ocr'));
+    } catch (e) {
+      // 没有已保存的进度时无需移除。
     }
   }
 
-  private fillIdentity(content: string): void {
-    const nameMatch = content.match(/姓名[:：]?([\u4e00-\u9fa5·]{2,8}?)(?=性[别別]|民族|出生|住址|公民|身份证)/);
-    const idMatch = content.match(/[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]/);
-    const addressMatch = content.match(/住址[:：]?(.+?)(?=公民身份号码|公民身份|身份证号码|身份证号|$)/);
-    if (nameMatch !== null) this.ocrName = nameMatch[1].replace(/性[别別].*$/, '').replace(/[男女]$/, '');
-    if (idMatch !== null) this.ocrIdNumber = idMatch[0].toUpperCase();
-    if (addressMatch !== null) this.ocrAddress = addressMatch[1].substring(0, Math.min(60, addressMatch[1].length));
-    Store.saveStr(Store.K_OCR_DATA, JSON.stringify({ name: this.ocrName, idNumber: this.ocrIdNumber, address: this.ocrAddress }));
+  private checkFields(): string {
+    const rawError = OcrValidation.check(this.notice, this.identity, this.st?.name ?? '');
+    if (rawError.length > 0 && rawError.indexOf('身份证号码') < 0) return rawError;
+    if (this.ocrName.trim() !== this.identity.name) return '填写姓名与身份证识别姓名不一致，请核对后重新识别';
+    const corrected: IdentityFields = {
+      name: this.ocrName.trim(), idNumber: this.ocrIdNumber.trim(),
+      address: this.ocrAddress.trim(), documentValid: this.identity.documentValid
+    };
+    return OcrValidation.check(this.notice, corrected, this.st?.name ?? '');
   }
 
   private maskedId(): string {
@@ -66,16 +107,13 @@ export struct OcrPrecheckView {
   }
 
   onOcrChange(): void {
-    if (this.ocrState === 'passed') {
-      this.captured = true;
-      this.noticeCaptured = true;
-      this.idCaptured = true;
-    }
+    // 已识别标记只取决于本次识别字段，不由通过状态反推。
   }
 
   private async startScan(): Promise<void> {
     if (this.scanning) return;
     this.scanning = true;
+    const scanningType = this.docType;
     let source: image.ImageSource | undefined = undefined;
     let pixelMap: image.PixelMap | undefined = undefined;
     let file: fileIo.File | undefined = undefined;
@@ -86,26 +124,44 @@ export struct OcrPrecheckView {
       options.maxSelectNumber = 1;
       const selected = await viewPicker.select(options);
       if (selected.photoUris.length === 0) return;
+      this.invalidateResult();
+      if (scanningType === '录取通知书') {
+        this.notice = { name: '', school: '', documentValid: false };
+        this.noticeName = '';
+        this.noticeCaptured = false;
+      } else {
+        this.identity = { name: '', idNumber: '', address: '', documentValid: false };
+        this.ocrName = '';
+        this.ocrIdNumber = '';
+        this.ocrAddress = '';
+        this.idCaptured = false;
+      }
+      this.captured = false;
       file = await fileIo.open(selected.photoUris[0], fileIo.OpenMode.READ_ONLY);
       source = image.createImageSource(file.fd);
       pixelMap = await source.createPixelMap({ desiredPixelFormat: image.PixelMapFormat.RGBA_8888 });
       await textRecognition.init();
       const result = await textRecognition.recognizeText({ pixelMap: pixelMap });
-      const content = result.value.replace(/\s/g, '');
-      if (this.docType === '录取通知书') {
-        this.noticeCaptured = (content.indexOf('录取') >= 0 && content.indexOf('通知') >= 0) ||
-          content.indexOf('新生入学') >= 0 || content.indexOf('入学通知') >= 0;
+      const content = OcrValidation.compact(result.value);
+      if (scanningType === '录取通知书') {
+        this.notice = OcrValidation.notice(result.value);
+        this.noticeName = this.notice.name;
+        this.noticeCaptured = this.notice.documentValid && this.notice.name.length >= 2 && this.notice.school.length > 0;
       } else {
-        const idMatch: RegExpMatchArray | null = content.match(/[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]/);
-        const hasIdentityFields: boolean = content.indexOf('姓名') >= 0 &&
-          (content.indexOf('住址') >= 0 || content.indexOf('公民身份') >= 0 || content.indexOf('身份证') >= 0);
-        this.idCaptured = idMatch !== null || hasIdentityFields;
-        this.fillIdentity(content);
+        this.identity = OcrValidation.identity(result.value);
+        this.ocrName = this.identity.name;
+        this.ocrIdNumber = this.identity.idNumber;
+        this.ocrAddress = this.identity.address;
+        this.idCaptured = this.identity.documentValid && this.identity.name.length >= 2 &&
+          OcrValidation.validId(this.identity.idNumber) && this.identity.address.length > 0;
       }
       this.recognizedSummary = content.length > 0 ? `识别到 ${content.length} 个字符：${content.substring(0, Math.min(36, content.length))}${content.length > 36 ? '…' : ''}` : '没有识别到文字，请使用清晰、正向、无遮挡的原图';
       this.captured = this.noticeCaptured && this.idCaptured;
-      promptAction.showToast({ message: (this.docType === '录取通知书' ? this.noticeCaptured : this.idCaptured) ? '真实 OCR 识别成功' : '未识别到对应证件关键字段，请重拍' });
+      const error = this.checkFields();
+      this.checkMessage = error || '两张材料与账号姓名一致，请核对后提交';
+      promptAction.showToast({ message: this.captured ? this.checkMessage : '文字已读取，请检查下方字段与提示' });
     } catch (e) {
+      this.checkMessage = '本次识别未完成，请重新上传清晰照片';
       promptAction.showToast({ message: `OCR 识别失败：${(e as Error).message}` });
     } finally {
       this.scanning = false;
@@ -117,18 +173,23 @@ export struct OcrPrecheckView {
   }
 
   private submit(): void {
-    if (!this.noticeCaptured || !this.idCaptured) {
-      promptAction.showToast({ message: `请补齐${this.noticeCaptured ? '身份证' : (this.idCaptured ? '录取通知书' : '录取通知书和身份证')}后再提交` });
+    if (this.scanning || this.submitting) return;
+    const error = this.checkFields();
+    if (error.length > 0) {
+      this.invalidateResult();
+      this.checkMessage = error;
+      promptAction.showToast({ message: error });
       return;
     }
+    this.submitting = true;
     if (this.st !== null) {
-      const cleanName = this.ocrName.replace(/性[别別].*$/, '').replace(/[男女]$/, '').trim();
+      const cleanName = this.ocrName.trim();
       if (cleanName.length < 2) {
         promptAction.showToast({ message: '请核对并填写正确姓名' });
         return;
       }
       const next: StudentInfo = {
-        name: cleanName,
+        name: this.st.name,
         studentId: this.st.studentId,
         major: this.st.major,
         hometown: this.st.hometown,
@@ -143,11 +204,16 @@ export struct OcrPrecheckView {
       };
       this.st = next;
       Store.saveStudent(next);
-      Store.saveStr(Store.K_OCR_DATA, JSON.stringify({ name: cleanName, idNumber: this.ocrIdNumber, address: this.ocrAddress }));
+      const evidence: OcrEvidence = {
+        version: 2, studentId: next.studentId, notice: this.notice,
+        identity: { name: cleanName, idNumber: this.ocrIdNumber.trim(), address: this.ocrAddress.trim(), documentValid: true }
+      };
+      Store.saveStr(Store.K_OCR_DATA, JSON.stringify(evidence));
     }
     Store.saveStr(Store.K_OCR, 'passed');
     Store.addFlowDone('ocr');
-    promptAction.showToast({ message: '本机真实 OCR 预审通过，结果已保存' });
+    promptAction.showToast({ message: '材料信息一致，已保存' });
+    router.back();
   }
 
   @Builder
@@ -164,6 +230,7 @@ export struct OcrPrecheckView {
   }
 
   build() {
+    Scroll() {
     Column() {
       // ===== 取景区（深色） =====
       Column() {
@@ -184,13 +251,13 @@ export struct OcrPrecheckView {
             .fontSize(14.5)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.docType === '录取通知书' ? '#FFFFFF' : '#99FFFFFF')
-            .onClick(() => { this.docType = '录取通知书'; })
+            .onClick(() => { if (!this.scanning) this.docType = '录取通知书'; })
           Divider().vertical(true).strokeWidth(1).color('#55FFFFFF').height(18).margin({ left: 20, right: 20 })
           Text('身份证')
             .fontSize(14.5)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.docType === '身份证' ? '#FFFFFF' : '#99FFFFFF')
-            .onClick(() => { this.docType = '身份证'; })
+            .onClick(() => { if (!this.scanning) this.docType = '身份证'; })
         }
         .margin({ bottom: 24 })
 
@@ -231,9 +298,8 @@ export struct OcrPrecheckView {
               }
               Text('对准证件四角拍照').fontSize(12).fontColor('#99FFFFFF')
               if (this.scanning) {
-                Progress({ value: this.progress, total: 100, type: ProgressType.Linear })
-                  .width(150).height(5).color('#7BC98B').backgroundColor('#33FFFFFF')
-                Text(`OCR 识别中 ${this.progress}%`).fontSize(10.5).fontColor('#7BC98B')
+                LoadingProgress().width(24).height(24).color('#7BC98B')
+                Text('正在识别文字…').fontSize(10.5).fontColor('#7BC98B')
               }
             }
           }
@@ -266,15 +332,16 @@ export struct OcrPrecheckView {
           }
           Column({ space: 4 }) {
             if (this.st !== null) {
-              Text('OCR 已自动回填，请人工核对后提交').fontSize(11).fontColor(C.PRIMARY).margin({ bottom: 4 })
+              Text(`通知书姓名：${this.noticeName || '待识别'}`).fontSize(12).fontColor(C.TEXT)
+              Text(this.checkMessage).fontSize(11).fontColor(C.TEXT).margin({ bottom: 4 })
               Row({ space: 6 }) {
                 Text('姓名').fontSize(12).fontColor(C.TEXT_SUB).width(46)
-                TextInput({ text: this.ocrName || this.st.name, placeholder: '请输入姓名' }).layoutWeight(1).height(36)
+                TextInput({ text: this.ocrName, placeholder: '身份证识别姓名' }).layoutWeight(1).height(36)
                   .fontSize(13).fontColor('#111111').placeholderColor('#8B929B').caretColor(C.PRIMARY)
                   .backgroundColor('#F2F4F6').borderRadius(8)
-                  .onChange((v: string) => { this.ocrName = v.replace(/性[别別].*$/, '').replace(/[男女]$/, ''); })
+                  .onChange((v: string) => { this.ocrName = v; })
               }.width('100%')
-              Text(`学号：${this.st.studentId}`).fontSize(13.5).fontColor(C.TEXT)
+              Text(`账号学号：${this.st.studentId}`).fontSize(13.5).fontColor(C.TEXT)
               Row({ space: 6 }) {
                 Text('身份证').fontSize(12).fontColor(C.TEXT_SUB).width(46)
                 TextInput({ text: this.ocrIdNumber, placeholder: '识别后可手动修正' }).layoutWeight(1).height(36)
@@ -289,7 +356,7 @@ export struct OcrPrecheckView {
                   .backgroundColor('#F2F4F6').borderRadius(8)
                   .onChange((v: string) => { this.ocrAddress = v; })
               }.width('100%')
-              Text(`录取专业：${this.st.major}`).fontSize(13.5).fontColor(C.TEXT)
+              Text(`账号专业：${this.st.major}`).fontSize(13.5).fontColor(C.TEXT)
             }
           }
           .alignItems(HorizontalAlign.Start)
@@ -318,27 +385,27 @@ export struct OcrPrecheckView {
         } else {
           Row({ space: 6 }) {
             SvgIcon({ name: 'checkcircle', iconSize: 16, color: C.PRIMARY, strokeWidth: 2 })
-            Text('审核通过').fontSize(12.5).fontColor(C.PRIMARY).fontWeight(FontWeight.Medium)
+            Text('材料信息一致').fontSize(12.5).fontColor(C.PRIMARY).fontWeight(FontWeight.Medium)
           }
           .justifyContent(FlexAlign.Center)
           .width('100%')
         }
 
-        Button(this.ocrState === 'passed' ? '已完成核验' : '确 认 提 交')
+        Button(this.ocrState === 'passed' ? '确认并返回' : '确认信息并提交')
           .width('100%').height(46)
           .backgroundColor(this.ocrState === 'passed' ? '#B9C2CC' : C.PRIMARY)
           .fontSize(16)
+          .enabled(!this.scanning && !this.submitting)
           .onClick(() => { this.submit(); })
       }
       .width('100%')
       .padding(16)
       .backgroundColor(C.BG)
       .borderRadius({ topLeft: 18, topRight: 18 })
-      .layoutWeight(1)
     }
     .width('100%')
-    .height('100%')
     .backgroundColor(C.BG)
+    }.width('100%').height('100%').backgroundColor(C.BG)
   }
 }
 

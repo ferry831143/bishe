@@ -15,7 +15,6 @@ import geoLocationManager from '@ohos.geoLocationManager';
 import { C } from '../common/Theme';
 import { SvgIcon } from '../common/Icons';
 import { ApiConfig } from '../common/ApiConfig';
-import { Store } from '../common/Store';
 
 interface CampusPlace { name: string; latitude: number; longitude: number; aliases: string }
 
@@ -58,6 +57,9 @@ export struct MapNavView {
   @State arrived: boolean = false;
   @State liveFollowing: boolean = false;
   @State currentSpeed: number = 0;
+  @State campusNearby: boolean = false;
+  @State locationAccuracy: number = 0;
+  private locationUpdatedAt: number = 0;
   private mapView?: MapView;
   private aMap?: AMap;
   private routeSearch?: RouteSearch;
@@ -68,22 +70,37 @@ export struct MapNavView {
 
   private locationListener: IAMapLocationListener = {
     onLocationChanged: (location: AMapLocation): void => {
+      if (!Number.isFinite(location.latitude) || !Number.isFinite(location.longitude) ||
+        location.latitude === 0 || location.longitude === 0) return;
       this.currentLat = location.latitude;
       this.currentLon = location.longitude;
       this.currentSpeed = Math.max(0, location.speed * 3.6);
+      this.locationAccuracy = location.accuracy;
+      this.locationUpdatedAt = Date.now();
+      this.campusNearby = this.distanceBetween(location.latitude, location.longitude, 30.318750, 120.157632) <= 1500 &&
+        location.accuracy > 0 && location.accuracy <= 150;
       this.locationStatus = `实时定位中（精度约 ${Math.round(location.accuracy)} 米）`;
+      if (!this.campusNearby) {
+        this.liveFollowing = false;
+        this.arrived = false;
+        this.locationStatus = location.accuracy > 150 ? '定位精度不足，请到室外重新定位' : '到达校园附近后可开启校内步行导航';
+        return;
+      }
       this.updateLocationMarker(location);
       const end = this.placeByText(this.endText);
-      if (end.latitude !== 0) {
+      if (this.liveFollowing && end.latitude !== 0) {
         const meters = this.distanceBetween(location.latitude, location.longitude, end.latitude, end.longitude);
-        this.arrived = meters <= Math.max(35, location.accuracy);
+        this.arrived = location.accuracy <= 50 && meters <= Math.max(25, location.accuracy);
         if (this.arrived) {
           this.locationStatus = 'GPS 已确认进入目的地到达范围';
-          Store.addFlowDone('arrive');
+          this.liveFollowing = false;
+          this.routeStatus = '已到达目的地，报到步骤可在报到流程中手动完成';
         }
       }
     },
     onLocationError: (): void => {
+      this.campusNearby = false;
+      this.liveFollowing = false;
       this.locationStatus = 'GPS 定位失败，请检查定位权限和系统定位开关';
     }
   };
@@ -106,6 +123,10 @@ export struct MapNavView {
   private routeListener: OnRouteSearchListener = {
     onWalkRouteSearched: (result: WalkRouteResult, errorCode: number): void => {
       this.routing = false;
+      if (this.useCurrentLocation && !this.canNavigate()) {
+        this.routeStatus = '请到达校园附近并完成定位后再导航';
+        return;
+      }
       if (errorCode !== 1000 || result.getPaths().length === 0 || this.aMap === undefined) {
         this.routeStatus = errorCode === 3003 ? '当前位置距目的地过远，超出步行算路范围；到校后可直接使用 GPS 步行导航' : `真实路线规划失败（高德错误码 ${errorCode}）`;
         return;
@@ -119,7 +140,7 @@ export struct MapNavView {
         const point: LatLonPoint = points[i];
         option.add(new LatLng(point.getLatitude(), point.getLongitude()));
       }
-      this.aMap.clear();
+    this.aMap.clear();
       this.locationMarker = undefined;
       this.aMap.addPolyline(option);
       const start = this.placeByText(this.startText);
@@ -174,8 +195,8 @@ export struct MapNavView {
     const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, permissions);
     for (let i = 0; i < result.authResults.length; i++) {
       if (result.authResults[i] !== 0) {
-        this.locationStatus = '未授予定位权限，当前只能选择固定起点';
-        this.useCurrentLocation = false;
+        this.locationStatus = '请允许定位权限，以确认你已到达校园附近';
+        this.campusNearby = false;
         return;
       }
     }
@@ -240,6 +261,7 @@ export struct MapNavView {
 
   private placeByText(text: string): CampusPlace {
     const query = text.trim();
+    if (query.length === 0) return { name: '', latitude: 0, longitude: 0, aliases: '' };
     for (const place of CAMPUS_PLACES) {
       if (place.name === query || place.name.indexOf(query) >= 0 || query.indexOf(place.name) >= 0 ||
         place.aliases.indexOf(query) >= 0) return place;
@@ -257,7 +279,20 @@ export struct MapNavView {
     return out.length > 0 ? out : CAMPUS_PLACES;
   }
 
+  private canNavigate(): boolean {
+    return this.campusNearby && Date.now() - this.locationUpdatedAt <= 30000;
+  }
+
   private planRoute(): void {
+    if (this.useCurrentLocation && !this.canNavigate()) {
+      this.routeStatus = '校内导航仅在校园附近约 1.5 公里内开放，请先完成实时定位';
+      promptAction.showToast({ message: this.routeStatus });
+      this.requestCurrentLocation();
+      return;
+    }
+    this.arrived = false;
+    this.showStartSuggestions = false;
+    this.showEndSuggestions = false;
     const start = this.placeByText(this.startText);
     const end = this.placeByText(this.endText);
     if ((!this.useCurrentLocation && start.latitude === 0) || end.latitude === 0) {
@@ -312,23 +347,28 @@ export struct MapNavView {
         Column({ space: 12 }) {
           Text('浙江树人学院拱宸桥校区 · 树人街8号').fontSize(13).fontColor(C.TEXT_SUB).width('100%')
           Column({ space: 10 }) {
-            Text('真实步行路线规划').fontSize(17).fontWeight(FontWeight.Bold).fontColor(C.TEXT).width('100%')
+            Text(this.useCurrentLocation ? '实时步行导航' : '校内路线预览').fontSize(17).fontWeight(FontWeight.Bold).fontColor(C.TEXT).width('100%')
             Row({ space: 8 }) {
               Toggle({ type: ToggleType.Switch, isOn: this.useCurrentLocation })
-                .onChange((value: boolean) => { this.useCurrentLocation = value; })
+                .enabled(!this.routing)
+                .onChange((value: boolean) => { this.useCurrentLocation = value; this.liveFollowing = false; this.showStartSuggestions = false; })
               Text('起点使用手机实时位置').fontSize(13).fontColor(C.TEXT)
               Blank()
               Text('重新定位').fontSize(12).fontColor(C.PRIMARY).onClick(() => { this.requestCurrentLocation(); })
             }.width('100%')
             Text(this.locationStatus).fontSize(11).fontColor(this.arrived ? C.PRIMARY : C.TEXT_SUB).width('100%')
+            if (this.useCurrentLocation && !this.campusNearby) {
+              Text('校园附近约 1.5 公里内可使用导航，请开启手机定位。')
+                .fontSize(12).fontColor(C.TEXT_SUB).width('100%')
+            }
             Row({ space: 8 }) {
               Text('起点').fontSize(13).fontColor(C.TEXT_SUB).width(34)
               TextInput({ text: this.useCurrentLocation ? '我的当前位置' : this.startText, placeholder: '输入校内地点' }).layoutWeight(1).height(42)
                 .fontColor(C.TEXT).placeholderColor(C.TEXT_HINT).backgroundColor('#F2F4F6').borderRadius(10)
-                .enabled(!this.useCurrentLocation).onFocus(() => { this.showStartSuggestions = !this.useCurrentLocation; })
+                .enabled(!this.useCurrentLocation && !this.routing).onFocus(() => { this.showStartSuggestions = !this.useCurrentLocation; })
                 .onChange((value: string) => { this.startText = value; this.showStartSuggestions = true; })
               Button('⌄').width(42).height(42).fontSize(20).fontColor(C.TEXT).backgroundColor('#F2F4F6')
-                .enabled(!this.useCurrentLocation).onClick(() => { this.showStartSuggestions = !this.showStartSuggestions; })
+                .enabled(!this.useCurrentLocation && !this.routing).onClick(() => { this.showStartSuggestions = !this.showStartSuggestions; })
             }
             if (this.showStartSuggestions && !this.useCurrentLocation) {
               this.placeSuggestions(this.startText, true)
@@ -336,16 +376,18 @@ export struct MapNavView {
             Row({ space: 8 }) {
               Text('终点').fontSize(13).fontColor(C.TEXT_SUB).width(34)
               TextInput({ text: this.endText, placeholder: '输入校内地点' }).layoutWeight(1).height(42)
+                .enabled(!this.routing)
                 .fontColor(C.TEXT).placeholderColor(C.TEXT_HINT).backgroundColor('#F2F4F6').borderRadius(10)
                 .onFocus(() => { this.showEndSuggestions = true; })
-                .onChange((value: string) => { this.endText = value; this.showEndSuggestions = true; })
+                .onChange((value: string) => { this.endText = value; this.showEndSuggestions = true; this.liveFollowing = false; this.arrived = false; })
               Button('⌄').width(42).height(42).fontSize(20).fontColor(C.TEXT).backgroundColor('#F2F4F6')
+                .enabled(!this.routing)
                 .onClick(() => { this.showEndSuggestions = !this.showEndSuggestions; })
             }
             if (this.showEndSuggestions) {
               this.placeSuggestions(this.endText, false)
             }
-            Button(this.routing ? '规划中…' : '规划真实步行路线').width('100%').height(46)
+            Button(this.routing ? '规划中…' : (this.useCurrentLocation ? '开始实时步行导航' : '预览所选地点路线')).width('100%').height(46)
               .backgroundColor(C.PRIMARY).borderRadius(23).enabled(!this.routing).onClick(() => { this.planRoute(); })
             Text(this.routeStatus).fontSize(12).fontColor(this.mapReady ? C.PRIMARY_DARK : C.TEXT_SUB).width('100%')
             if (this.distanceM > 0) {

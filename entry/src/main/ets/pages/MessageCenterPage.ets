@@ -4,6 +4,7 @@ import { C } from '../common/Theme';
 import { SvgIcon } from '../common/Icons';
 import { MatchInboxItem, MatchService } from '../common/MatchService';
 import { StudentInfo } from '../model/AppModels';
+import { StudentAvatar } from '../common/Visuals';
 
 @Entry
 @Component
@@ -14,6 +15,7 @@ struct MessageCenterPage {
   @State items: MatchInboxItem[] = [];
   @State loading: boolean = false;
   @State loadText: string = '';
+  @StorageLink('localMatchesJson') @Watch('refreshMatches') matchesJson: string = '[]';
 
   aboutToAppear(): void {
     try {
@@ -43,15 +45,21 @@ struct MessageCenterPage {
       const msg = await MatchService.decide(item.id, accept);
       promptAction.showToast({ message: msg });
       await this.refreshMatches();
+      if (accept) this.openChat(item);
     } catch (e) {
-      promptAction.showToast({ message: '操作失败，请检查网络后重试' });
+      promptAction.showToast({ message: '申请已处理或不可用' });
     }
   }
 
-  private statusLabel(status: string): string {
-    if (status === 'accepted') return '匹配成功';
+  private openChat(item: MatchInboxItem): void {
+    router.pushUrl({ url: 'pages/MatchChatPage', params: { matchId: item.id, title: item.nickname } });
+  }
+
+  private statusLabel(status: string, direction: string): string {
+    if (status === 'accepted') return '已成为好友';
+    if (status === 'discovered') return '待添加好友';
     if (status === 'rejected') return '已拒绝';
-    return '等待确认';
+    return direction === 'incoming' ? '收到好友申请' : '已发送申请 · 等待对方同意';
   }
 
   build() {
@@ -76,7 +84,7 @@ struct MessageCenterPage {
           }.width('100%').padding({ left: 14, right: 14 }).backgroundColor(C.CARD).borderRadius(16)
 
           Row() {
-            Text('盲盒匹配通知').fontSize(15).fontWeight(FontWeight.Bold).fontColor(C.TEXT)
+          Text('好友申请与聊天').fontSize(15).fontWeight(FontWeight.Bold).fontColor(C.TEXT)
             Blank()
             Text('刷新').fontSize(13).fontColor(C.PRIMARY).onClick(() => { this.refreshMatches(); })
           }.width('100%').margin({ top: 6 })
@@ -88,14 +96,13 @@ struct MessageCenterPage {
           ForEach(this.items, (item: MatchInboxItem) => {
             Column({ space: 10 }) {
               Row({ space: 10 }) {
-                Stack() {
-                  Circle({ width: 46, height: 46 }).fill('#E6F3EC')
-                  SvgIcon({ name: 'gift', iconSize: 25, color: C.PRIMARY, strokeWidth: 1.8 })
-                }
+                StudentAvatar({ name: item.nickname, avatarSize: 46 })
                 Column({ space: 3 }) {
-                  Text(item.direction === 'incoming' ? '收到盲盒匹配申请' : '已发出盲盒匹配申请')
+                  Text(item.nickname)
                     .fontSize(14).fontWeight(FontWeight.Medium).fontColor(C.TEXT)
-                  Text(`${item.nickname || '匿名用户'} · ${item.category} · ${this.statusLabel(item.status)}`)
+                  Text(this.statusLabel(item.status, item.direction))
+                    .fontSize(12).fontColor(C.TEXT_SUB)
+                  Text(`${item.major || '专业未填写'} · ${item.hometown || '生源地未填写'}`)
                     .fontSize(12).fontColor(C.TEXT_SUB)
                 }.alignItems(HorizontalAlign.Start).layoutWeight(1)
               }.width('100%')
@@ -103,9 +110,20 @@ struct MessageCenterPage {
                 Row({ space: 10 }) {
                   Button('拒绝').layoutWeight(1).height(38).backgroundColor('#E9EBEE').fontColor(C.TEXT)
                     .onClick(() => { this.decide(item, false); })
-                  Button('同意匹配').layoutWeight(2).height(38).backgroundColor(C.PRIMARY)
+                  Button('同意并聊天').layoutWeight(2).height(38).backgroundColor(C.PRIMARY)
                     .onClick(() => { this.decide(item, true); })
                 }.width('100%')
+              }
+              if (item.status === 'discovered') {
+                Button('添加好友').width('100%').height(38).backgroundColor(C.PRIMARY)
+                  .onClick(() => {
+                    try {
+                      MatchService.requestFriend(item.id);
+                      this.refreshMatches();
+                    } catch (e) {
+                      promptAction.showToast({ message: (e as Error).message });
+                    }
+                  })
               }
               if (item.status === 'accepted') {
                 Button('进入聊天').width('100%').height(38).backgroundColor('#E6F3EC').fontColor(C.PRIMARY_DARK)
@@ -118,7 +136,7 @@ struct MessageCenterPage {
             Column({ space: 10 }) {
               SvgIcon({ name: 'bell', iconSize: 42, color: '#BBC3BF', strokeWidth: 1.6 })
               Text(this.loadText).fontSize(13).fontColor(C.TEXT_SUB).textAlign(TextAlign.Center)
-              Text('发起盲盒后，对方登录同一手机上的账号即可处理。')
+              Text('在盲盒匹配中添加好友，对方同意后即可聊天。')
                 .fontSize(12).fontColor('#A0A6AA').textAlign(TextAlign.Center)
             }.width('100%').padding({ top: 30, bottom: 30, left: 20, right: 20 })
               .backgroundColor(C.CARD).borderRadius(16)
